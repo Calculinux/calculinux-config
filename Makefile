@@ -55,9 +55,18 @@ lint:
 tidy:
 	$(CLANG_TIDY) $(SRCS) -- $(WARNFLAGS) -g $(shell pkg-config --cflags ncurses) -I$(SRCDIR)
 
+# cppcheck comes from the distro (unpinned), so its check set grows between
+# releases. These style families are deliberately not enforced: the sources
+# declare locals at the top of each function (the C89-era style used
+# throughout this TUI), which trips scope-narrowing and const-pointer advice
+# without indicating a defect. Real bug classes stay enabled.
 cppcheck:
 	$(CPPCHECK) --error-exitcode=1 --std=c11 --enable=warning,style,performance \
-		--suppress=missingIncludeSystem --inline-suppr -I$(SRCDIR) $(SRCS)
+		--suppress=missingIncludeSystem \
+		--suppress=variableScope \
+		--suppress=constParameterPointer \
+		--suppress=constVariablePointer \
+		--inline-suppr -I$(SRCDIR) $(SRCS)
 
 shellcheck:
 	$(SHELLCHECK) -x scripts/calculinux-leds tests/check.sh
