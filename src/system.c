@@ -118,7 +118,21 @@ int system_get_timezone(char *out, size_t out_len)
 int system_set_timezone(const char *zone)
 {
 	char *argv[] = { "timedatectl", "set-timezone", (char *)zone, NULL };
-	return exec_run(argv);
+	int rc = exec_run(argv);
+	FILE *f;
+
+	/*
+	 * timedatectl updates /etc/localtime only; keep /etc/timezone in
+	 * sync for the tools that still read it.
+	 */
+	if (rc == 0) {
+		f = fopen("/etc/timezone", "w");
+		if (f != NULL) {
+			fprintf(f, "%s\n", zone);
+			fclose(f);
+		}
+	}
+	return rc;
 }
 
 static int is_skip_tz_name(const char *name)
