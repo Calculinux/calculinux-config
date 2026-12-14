@@ -456,7 +456,7 @@ static void menu_timezone(void)
 	if (system_set_timezone(zone) == 0)
 		ui_show_message(zone, false, 1000);
 	else
-		ui_show_message("Failed to set TZ", true, 0);
+		ui_show_message("Timezone not saved", true, 0);
 }
 
 static void change_password(const char *user)

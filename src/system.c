@@ -115,23 +115,44 @@ int system_get_timezone(char *out, size_t out_len)
 	return 0;
 }
 
+int system_write_timezone(const char *zone)
+{
+	FILE *f;
+	int ok;
+
+	if (!zone || !zone[0])
+		return -1;
+	f = fopen(TIMEZONE_FILE, "w");
+	if (!f)
+		return -1;
+	ok = fprintf(f, "%s\n", zone) > 0;
+	if (fclose(f) != 0)
+		ok = 0;
+	if (!ok) {
+		/* Do not leave a truncated file behind for the tools that read it. */
+		unlink(TIMEZONE_FILE);
+		return -1;
+	}
+	return 0;
+}
+
 int system_set_timezone(const char *zone)
 {
 	char *argv[] = { "timedatectl", "set-timezone", (char *)zone, NULL };
-	int rc = exec_run(argv);
+	int rc;
+
+	if (!zone || !zone[0])
+		return -1;
+	rc = exec_run(argv);
+	if (rc != 0)
+		return rc;
 
 	/*
 	 * timedatectl updates /etc/localtime only; keep /etc/timezone in
-	 * sync for the tools that still read it.
+	 * sync for the tools that still read it. Reporting a failed write
+	 * matters: returning success here would leave the two disagreeing.
 	 */
-	if (rc == 0) {
-		FILE *f = fopen("/etc/timezone", "w");
-		if (f != NULL) {
-			fprintf(f, "%s\n", zone);
-			fclose(f);
-		}
-	}
-	return rc;
+	return system_write_timezone(zone);
 }
 
 static int is_skip_tz_name(const char *name)

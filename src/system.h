@@ -13,6 +13,13 @@ int system_set_password(const char *user, const char *password);
 int system_get_timezone(char *out, size_t out_len);
 int system_set_timezone(const char *zone);
 
+/* Write the /etc/timezone compatibility file. Overridable in tests; the
+ * shipped build uses /etc/timezone. Returns 0 on success. */
+#ifndef TIMEZONE_FILE
+#define TIMEZONE_FILE "/etc/timezone"
+#endif
+int system_write_timezone(const char *zone);
+
 /* List top-level regions under /usr/share/zoneinfo (America, Europe, ...). */
 int system_list_tz_regions(char names[][64], int max);
 /* List zones under a region (e.g. America -> New_York). */
