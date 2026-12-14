@@ -151,4 +151,98 @@ SYSFS_ROOT="$SYS" LEDS_DEFAULT="$LEDS" "$ROOT/scripts/calculinux-leds" apply
 assert_eq "$(tr -d '\n' <"$SYS/class/leds/luckfox_lyra:user_led/trigger")" "heartbeat" "lyra heartbeat"
 assert_eq "$(tr -d '\n' <"$SYS/class/leds/luckfox_lyra:user_led/brightness")" "99" "lyra brightness preserved"
 
+
+# --- feeds: opkg + cup switched together ---
+OPKG="$TMP/base-feeds.conf"
+CUP="$TMP/calculinux-update.toml"
+cat >"$OPKG" <<'EOF'
+src/gz uri-all-0 https://opkg.calculinux.org/ipk/walnascar/continuous/all
+src/gz uri-cortexa7t2hf-neon-vfpv4-0 https://opkg.calculinux.org/ipk/walnascar/continuous/cortexa7t2hf-neon-vfpv4
+# a comment must survive
+src/gz uri-cortexa7hf-neon-vfpv4-0 https://opkg.calculinux.org/ipk/walnascar/continuous/cortexa7hf-neon-vfpv4
+src/gz uri-luckfox_lyra-0 https://opkg.calculinux.org/ipk/walnascar/continuous/luckfox_lyra
+EOF
+cat >"$CUP" <<'EOF'
+mirror_base_url = "https://opkg.calculinux.org"
+machine = "luckfox-lyra"
+download_dir = "/var/cache/calculinux-update"
+
+[[channels]]
+name = "Release"
+path = "/update/walnascar/release"
+enable = false
+
+[[channels]]
+name = "Continuous"
+path = "/update/walnascar/continuous"
+enable = true
+
+[[channels]]
+name = "Builds"
+path = "/update/walnascar/pr"
+enable = true
+EOF
+
+cat >"$TMP/feeds_harness.c" <<'EOF'
+#include <stdio.h>
+#include <string.h>
+#include "feeds.h"
+
+int main(int argc, char **argv)
+{
+	FeedChannel chans[FEEDS_MAX_CHANNELS];
+	int n, i;
+
+	if (argc < 2)
+		return 2;
+	n = feeds_list(chans, FEEDS_MAX_CHANNELS);
+	if (strcmp(argv[1], "list") == 0) {
+		for (i = 0; i < n; i++)
+			printf("%s %s %s\n", chans[i].name, chans[i].opkg_subdir,
+			       chans[i].cup_path);
+		return n > 0 ? 0 : 1;
+	}
+	if (strcmp(argv[1], "current") == 0) {
+		printf("%d\n", feeds_current());
+		return 0;
+	}
+	if (strcmp(argv[1], "set") == 0 && argc > 2) {
+		for (i = 0; i < n; i++) {
+			if (strcmp(chans[i].name, argv[2]) == 0)
+				return feeds_set(&chans[i]) == 0 ? 0 : 1;
+		}
+		return 1;
+	}
+	return 2;
+}
+EOF
+cc -std=c11 -Wall -Wextra -Werror -I"$ROOT/src" \
+	-DOPKG_CONF="\"$OPKG\"" -DCUP_CONF="\"$CUP\"" \
+	-o "$TMP/feeds_harness" "$TMP/feeds_harness.c" "$ROOT/src/feeds.c"
+
+assert_eq "$("$TMP/feeds_harness" list | tr '\n' '|')" \
+	"Release release /update/walnascar/release|Continuous continuous /update/walnascar/continuous|Builds testing /update/walnascar/pr|" \
+	"channel list"
+assert_eq "$("$TMP/feeds_harness" current)" "1" "continuous is current"
+
+"$TMP/feeds_harness" set Release
+assert_file_contains "$OPKG" "ipk/walnascar/release/all"
+assert_file_contains "$OPKG" "ipk/walnascar/release/cortexa7hf-neon-vfpv4"
+assert_file_contains "$OPKG" "# a comment must survive"
+assert_eq "$(grep -c 'ipk/walnascar/continuous' "$OPKG")" "0" "no continuous left"
+assert_eq "$("$TMP/feeds_harness" current)" "0" "release is current"
+
+# exactly one channel enabled, and it is Release
+assert_eq "$(grep -c '^enable = true' "$CUP")" "1" "one enabled channel"
+assert_file_contains "$CUP" 'mirror_base_url = "https://opkg.calculinux.org"'
+awk '/\[\[channels\]\]/{n++} n==1 && /^enable/{print $3}' "$CUP" | grep -qx true \
+	|| { echo "FAIL: Release block not enabled" >&2; exit 1; }
+
+# switching to the PR channel must use the testing subdir
+"$TMP/feeds_harness" set Builds
+assert_file_contains "$OPKG" "ipk/walnascar/testing/all"
+assert_eq "$("$TMP/feeds_harness" current)" "2" "builds is current"
+awk '/\[\[channels\]\]/{n++} n==3 && /^enable/{print $3}' "$CUP" | grep -qx true \
+	|| { echo "FAIL: Builds block not enabled" >&2; exit 1; }
+
 echo "OK: all checks passed"

@@ -1,10 +1,10 @@
-# Calculinux Config
+# PicoCalc Setup (`pico-config`)
 
 Small-screen ncurses system setup for Calculinux on PicoCalc (320x320).
 
 ```
-sudo calculinux-config
-# or: sudo ccfg
+sudo pico-config
+# aliases kept for older notes and habit: calculinux-config, ccfg
 ```
 
 ## Menus
@@ -17,7 +17,8 @@ sudo calculinux-config
 | Console | Font (`default`/`miniwi`/`unifont`) and backend (`cruft`/`kernel`) |
 | System | Hostname, passwords, timezone, known services |
 | WiFi | Launches `uwific` |
-| Updates | Launches `cup` |
+| Feeds | Switches opkg **and** cup to Release / Continuous / Testing in one step |
+| Updates | `cup install`, `cup reconcile`, `cup status` |
 
 Designed for ~40x20 (unifont) and ~53x26 (default cruft font).
 
