@@ -598,6 +598,7 @@ static void menu_feeds(void)
 {
 	FeedChannel chans[FEEDS_MAX_CHANNELS];
 	UiItem items[FEEDS_MAX_CHANNELS];
+	char detail[64];
 	int n, i, key, cur;
 
 	while (1) {
@@ -607,7 +608,11 @@ static void menu_feeds(void)
 			item_set(&items[i], ID_FEED_BASE + i, chans[i].name,
 				 i == cur ? "current" : "");
 		ui_set_title("Feeds");
-		ui_set_status(n ? "Sets opkg and cup together" : "No channels found");
+		if (feeds_state(detail, sizeof(detail)) == FEEDS_STATE_AGREE)
+			ui_set_status(n ? "Sets opkg and cup together"
+					: "No channels found");
+		else
+			ui_set_status("MISMATCH %s", detail);
 		ui_set_hints("[j/k] Move  [Enter] Use  [q] Back");
 		ui_set_items(items, n);
 
@@ -635,17 +640,22 @@ void menu_run(void)
 {
 	UiItem items[8];
 	FeedChannel chans[FEEDS_MAX_CHANNELS];
+	char detail[64] = "";
 	int key, id, cur, n;
+	bool agree;
 
 	while (1) {
+
 		n = feeds_list(chans, FEEDS_MAX_CHANNELS);
 		cur = feeds_current();
+		agree = feeds_state(detail, sizeof(detail)) == FEEDS_STATE_AGREE;
 		item_set(&items[0], ID_HW, "Hardware", "");
 		item_set(&items[1], ID_CONSOLE, "Console", "");
 		item_set(&items[2], ID_SYSTEM, "System", "");
 		item_set(&items[3], ID_WIFI, "WiFi", "uwific");
 		item_set(&items[4], ID_FEEDS, "Feeds",
-			 (cur >= 0 && cur < n) ? chans[cur].name : "");
+			 agree ? ((cur >= 0 && cur < n) ? chans[cur].name : "")
+			       : "opkg!=cup");
 		item_set(&items[5], ID_UPDATES, "Updates", "cup");
 
 		ui_set_title("PicoCalc Setup");

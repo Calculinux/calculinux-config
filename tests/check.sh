@@ -180,7 +180,7 @@ enable = true
 [[channels]]
 name = "Builds"
 path = "/update/walnascar/pr"
-enable = true
+enable = false
 EOF
 
 cat >"$TMP/feeds_harness.c" <<'EOF'
@@ -206,6 +206,18 @@ int main(int argc, char **argv)
 		printf("%d\n", feeds_current());
 		return 0;
 	}
+	if (strcmp(argv[1], "state") == 0) {
+		char detail[64];
+		FeedState st = feeds_state(detail, sizeof(detail));
+
+		if (st == FEEDS_STATE_AGREE)
+			printf("agree %s\n", detail);
+		else if (st == FEEDS_STATE_MISMATCH)
+			printf("mismatch %s\n", detail);
+		else
+			printf("unknown %s\n", detail);
+		return 0;
+	}
 	if (strcmp(argv[1], "set") == 0 && argc > 2) {
 		for (i = 0; i < n; i++) {
 			if (strcmp(chans[i].name, argv[2]) == 0)
@@ -225,6 +237,19 @@ assert_eq "$("$TMP/feeds_harness" list | tr '\n' '|')" \
 	"channel list"
 assert_eq "$("$TMP/feeds_harness" current)" "1" "continuous is current"
 
+assert_eq "$("$TMP/feeds_harness" state)" "agree Continuous" "baseline agrees"
+
+# opkg says continuous, cup enables Release: a mismatch must be visible
+# rather than silently shown as "current".
+awk 'BEGIN {blk = 0}
+	/^\[\[channels\]\]/ {blk++}
+	/^enable/ {print (blk == 1) ? "enable = true" : "enable = false"; next}
+	{print}' "$CUP" >"$CUP.new" && mv "$CUP.new" "$CUP"
+assert_eq "$("$TMP/feeds_harness" state)" \
+	"mismatch opkg=Continuous cup=Release" "mismatch reported"
+"$TMP/feeds_harness" set Continuous
+assert_eq "$("$TMP/feeds_harness" state)" "agree Continuous" "agree after fixing"
+
 "$TMP/feeds_harness" set Release
 assert_file_contains "$OPKG" "ipk/walnascar/release/all"
 assert_file_contains "$OPKG" "ipk/walnascar/release/cortexa7hf-neon-vfpv4"
@@ -237,6 +262,15 @@ assert_eq "$(grep -c '^enable = true' "$CUP")" "1" "one enabled channel"
 assert_file_contains "$CUP" 'mirror_base_url = "https://opkg.calculinux.org"'
 awk '/\[\[channels\]\]/{n++} n==1 && /^enable/{print $3}' "$CUP" | grep -qx true \
 	|| { echo "FAIL: Release block not enabled" >&2; exit 1; }
+assert_eq "$("$TMP/feeds_harness" state)" "agree Release" "agree on release"
+
+# two enabled channels is also a mismatch: nothing says which one wins
+sed -i '0,/^enable = false$/s//enable = true/' "$CUP"
+case "$("$TMP/feeds_harness" state)" in
+mismatch*"2 enabled") ;;
+*) echo "FAIL: two enabled channels not reported as mismatch" >&2; exit 1 ;;
+esac
+"$TMP/feeds_harness" set Release
 
 # switching to the PR channel must use the testing subdir
 "$TMP/feeds_harness" set Builds

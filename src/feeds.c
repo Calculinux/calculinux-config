@@ -36,13 +36,21 @@ static void opkg_subdir_for_cup_path(const char *cup_path, char *out, size_t out
 		snprintf(out, out_len, "%s", base);
 }
 
-int feeds_list(FeedChannel *out, int max)
+typedef struct {
+	FeedChannel ch;
+	bool enabled;
+} CupEntry;
+
+/* Parse the cup config's [[channels]] blocks. Returns the number of blocks,
+ * or -1 when the file cannot be opened. */
+static int read_cup(CupEntry *out, int max)
 {
 	FILE *f;
 	char *line = NULL;
 	size_t cap = 0;
 	int n = 0;
-	FeedChannel cur;
+	CupEntry cur;
+	bool have = false;
 
 	if (!out || max <= 0)
 		return 0;
@@ -50,7 +58,19 @@ int feeds_list(FeedChannel *out, int max)
 
 	f = fopen(CUP_CONF, "r");
 	if (!f)
-		return 0;
+		return -1;
+
+#define FLUSH()                                                              \
+	do {                                                                 \
+		if (have && cur.ch.name[0] && cur.ch.cup_path[0] && n < max) {   \
+			opkg_subdir_for_cup_path(cur.ch.cup_path,               \
+						 &cur.ch.opkg_subdir[0],          \
+						 sizeof(cur.ch.opkg_subdir));    \
+			out[n++] = cur;                                          \
+		}                                                                \
+		memset(&cur, 0, sizeof(cur));                                    \
+		have = false;                                                    \
+	} while (0)
 
 	while (getline(&line, &cap, f) > 0) {
 		char *p = line;
@@ -59,62 +79,65 @@ int feeds_list(FeedChannel *out, int max)
 		while (*p == ' ' || *p == '\t')
 			p++;
 		if (strncmp(p, "[[channels]]", 12) == 0) {
-			if (cur.name[0] && cur.cup_path[0] && n < max) {
-				opkg_subdir_for_cup_path(cur.cup_path, cur.opkg_subdir,
-							 sizeof(cur.opkg_subdir));
-				out[n++] = cur;
-			}
-			memset(&cur, 0, sizeof(cur));
+			FLUSH();
+			have = true;
 			continue;
 		}
-		if (strncmp(p, "name", 4) == 0 && strchr(p, '=')) {
+		if (!have)
+			continue;
+		if ((strncmp(p, "name", 4) == 0 || strncmp(p, "path", 4) == 0) &&
+		    strchr(p, '=')) {
 			char *q = strchr(p, '=') + 1;
+			size_t len;
+
 			while (*q == ' ' || *q == '\t')
 				q++;
 			snprintf(value, sizeof(value), "%s", q);
-			{
-				size_t len = strlen(value);
-				while (len && (value[len - 1] == '\n' || value[len - 1] == '\r'))
-					value[--len] = '\0';
-			}
+			len = strlen(value);
+			while (len && (value[len - 1] == '\n' || value[len - 1] == '\r'))
+				value[--len] = '\0';
 			if (value[0] == '"') {
-				size_t len;
 				memmove(value, value + 1, strlen(value));
 				len = strlen(value);
 				if (len && value[len - 1] == '"')
 					value[len - 1] = '\0';
 			}
-			snprintf(cur.name, sizeof(cur.name), "%.*s",
-				 (int)(sizeof(cur.name) - 1), value);
-		} else if (strncmp(p, "path", 4) == 0 && strchr(p, '=')) {
+			if (strncmp(p, "name", 4) == 0)
+				snprintf(cur.ch.name, sizeof(cur.ch.name), "%.*s",
+					 (int)(sizeof(cur.ch.name) - 1), value);
+			else
+				snprintf(cur.ch.cup_path, sizeof(cur.ch.cup_path),
+					 "%.*s",
+					 (int)(sizeof(cur.ch.cup_path) - 1), value);
+		} else if (strncmp(p, "enable", 6) == 0 && strchr(p, '=')) {
 			char *q = strchr(p, '=') + 1;
+
 			while (*q == ' ' || *q == '\t')
 				q++;
-			snprintf(value, sizeof(value), "%s", q);
-			{
-				size_t len = strlen(value);
-				while (len && (value[len - 1] == '\n' || value[len - 1] == '\r'))
-					value[--len] = '\0';
-			}
-			if (value[0] == '"') {
-				size_t len;
-				memmove(value, value + 1, strlen(value));
-				len = strlen(value);
-				if (len && value[len - 1] == '"')
-					value[len - 1] = '\0';
-			}
-			snprintf(cur.cup_path, sizeof(cur.cup_path), "%.*s",
-				 (int)(sizeof(cur.cup_path) - 1), value);
+			cur.enabled = (strncmp(q, "true", 4) == 0);
 		}
 	}
-	if (cur.name[0] && cur.cup_path[0] && n < max) {
-		opkg_subdir_for_cup_path(cur.cup_path, cur.opkg_subdir,
-					 sizeof(cur.opkg_subdir));
-		out[n++] = cur;
-	}
+	FLUSH();
+#undef FLUSH
 	free(line);
 	fclose(f);
 	return n;
+}
+
+int feeds_list(FeedChannel *out, int max)
+{
+	CupEntry ents[FEEDS_MAX_CHANNELS];
+	int n, i, count;
+
+	if (!out || max <= 0)
+		return 0;
+	n = read_cup(ents, FEEDS_MAX_CHANNELS);
+	if (n <= 0)
+		return 0;
+	count = 0;
+	for (i = 0; i < n && count < max; i++)
+		out[count++] = ents[i].ch;
+	return count;
 }
 
 /* Pull /ipk/<feed>/<subdir>/'s <subdir> out of an opkg source URL. */
@@ -138,18 +161,18 @@ static bool opkg_url_subdir(const char *url, char *out, size_t out_len)
 	return true;
 }
 
-int feeds_current(void)
+/* Read the package subdir from the first opkg source line. */
+static bool read_opkg_subdir(char *out, size_t out_len)
 {
-	FeedChannel chans[FEEDS_MAX_CHANNELS];
 	FILE *f;
 	char *line = NULL;
 	size_t cap = 0;
-	char subdir[FEEDS_NAME_MAX] = "";
-	int n, i;
+	bool found = false;
 
+	out[0] = '\0';
 	f = fopen(OPKG_CONF, "r");
 	if (!f)
-		return -1;
+		return false;
 	while (getline(&line, &cap, f) > 0) {
 		char *p = line;
 
@@ -157,20 +180,80 @@ int feeds_current(void)
 			p++;
 		if (strncmp(p, "src", 3) != 0)
 			continue;
-		if (opkg_url_subdir(p, subdir, sizeof(subdir)))
+		if (opkg_url_subdir(p, out, out_len)) {
+			found = true;
 			break;
+		}
 	}
 	free(line);
 	fclose(f);
-	if (!subdir[0])
-		return -1;
+	return found;
+}
 
-	n = feeds_list(chans, FEEDS_MAX_CHANNELS);
+int feeds_current(void)
+{
+	CupEntry ents[FEEDS_MAX_CHANNELS];
+	char subdir[FEEDS_NAME_MAX];
+	int n, i;
+
+	if (!read_opkg_subdir(subdir, sizeof(subdir)))
+		return -1;
+	n = read_cup(ents, FEEDS_MAX_CHANNELS);
 	for (i = 0; i < n; i++) {
-		if (strcmp(chans[i].opkg_subdir, subdir) == 0)
+		if (strcmp(ents[i].ch.opkg_subdir, subdir) == 0)
 			return i;
 	}
 	return -1;
+}
+
+FeedState feeds_state(char *detail, size_t detail_len)
+{
+	CupEntry ents[FEEDS_MAX_CHANNELS];
+	char subdir[FEEDS_NAME_MAX];
+	char opkg_name[FEEDS_NAME_MAX] = "";
+	const char *cup_name = NULL;
+	int n, i, enabled = 0, opkg_idx = -1, enabled_idx = -1;
+
+	if (detail && detail_len)
+		detail[0] = '\0';
+
+	if (!read_opkg_subdir(subdir, sizeof(subdir)))
+		return FEEDS_STATE_UNKNOWN;
+
+	n = read_cup(ents, FEEDS_MAX_CHANNELS);
+	if (n < 0)
+		return FEEDS_STATE_UNKNOWN;
+	for (i = 0; i < n; i++) {
+		if (strcmp(ents[i].ch.opkg_subdir, subdir) == 0) {
+			opkg_idx = i;
+			snprintf(opkg_name, sizeof(opkg_name), "%s", ents[i].ch.name);
+		}
+		if (ents[i].enabled) {
+			enabled++;
+			enabled_idx = i;
+			cup_name = ents[i].ch.name;
+		}
+	}
+	if (!opkg_name[0])
+		snprintf(opkg_name, sizeof(opkg_name), "%s", subdir);
+
+	if (enabled == 1 && enabled_idx == opkg_idx) {
+		if (detail && detail_len)
+			snprintf(detail, detail_len, "%s", opkg_name);
+		return FEEDS_STATE_AGREE;
+	}
+
+	if (detail && detail_len) {
+		if (enabled == 0)
+			snprintf(detail, detail_len, "opkg=%s cup=none", opkg_name);
+		else if (enabled > 1)
+			snprintf(detail, detail_len, "opkg=%s cup=%d enabled",
+				 opkg_name, enabled);
+		else
+			snprintf(detail, detail_len, "opkg=%s cup=%s", opkg_name,
+				 cup_name ? cup_name : "?");
+	}
+	return FEEDS_STATE_MISMATCH;
 }
 
 /* Replace the /ipk/<feed>/<old>/ segment of a source line. */
