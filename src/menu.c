@@ -8,6 +8,7 @@
 #include "conf.h"
 #include "console.h"
 #include "exec.h"
+#include "feeds.h"
 #include "leds.h"
 #include "menu.h"
 #include "overlays.h"
@@ -22,6 +23,11 @@ enum {
 	ID_SYSTEM,
 	ID_WIFI,
 	ID_UPDATES,
+	ID_FEEDS,
+	ID_UPDATES_INSTALL,
+	ID_UPDATES_RECONCILE,
+	ID_UPDATES_STATUS,
+	ID_FEED_BASE = 900,
 	ID_OVERLAYS,
 	ID_LEDS,
 	ID_USB,
@@ -242,7 +248,7 @@ static void menu_usb(void)
 		ui_set_title("USB");
 		ui_set_status("/etc/default/usb-gadget-network");
 		ui_set_hints("[Enter] Edit  [q] Back");
-		ui_set_items(items, 5);
+		ui_set_items(items, 6);
 
 		key = ui_get_key();
 		if (key == 'q' || key == 27)
@@ -520,43 +526,136 @@ static void menu_system(void)
 	}
 }
 
-static void launch_tool(const char *path)
+static void launch_argv(char *const argv[])
 {
-	char *argv[] = { (char *)path, NULL };
 	int rc;
 
 	ui_suspend();
 	rc = exec_run(argv);
 	if (ui_resume() < 0) {
-		fprintf(stderr, "calculinux-config: terminal too small after %s\n", path);
+		fprintf(stderr, "pico-config: terminal too small after %s\n", argv[0]);
 		return;
 	}
 	if (rc == 127)
 		ui_show_message("Not found", true, 0);
 	else if (rc != 0)
-		ui_set_status("%s exited %d", path, rc);
+		ui_set_status("%s exited %d", argv[0], rc);
+}
+
+static void launch_tool(const char *path)
+{
+	char *argv[] = { (char *)path, NULL };
+
+	launch_argv(argv);
+}
+
+/*
+ * cup is a subcommand CLI: bare "cup" only prints its help and exits, which is
+ * why the old Updates entry appeared to do nothing.
+ */
+static void launch_cup(const char *subcommand)
+{
+	char *argv[] = { (char *)"cup", (char *)subcommand, NULL };
+
+	launch_argv(argv);
+}
+
+static void menu_updates(void)
+{
+	UiItem items[4];
+	int key, id;
+
+	while (1) {
+		item_set(&items[0], ID_UPDATES_INSTALL, "Install update", "cup install");
+		item_set(&items[1], ID_UPDATES_RECONCILE, "Finish packages", "cup reconcile");
+		item_set(&items[2], ID_UPDATES_STATUS, "Show status", "cup status");
+
+		ui_set_title("Updates");
+		ui_set_status("Bundles come from the selected feed");
+		ui_set_hints("[j/k] Move  [Enter] Run  [q] Back");
+		ui_set_items(items, 3);
+
+		key = ui_get_key();
+		if (key == 'q' || key == 27)
+			return;
+		if (!(key == '\n' || key == KEY_ENTER || key == '\r'))
+			continue;
+		id = ui_get_selected_id();
+		if (id == ID_UPDATES_INSTALL)
+			launch_cup("install");
+		else if (id == ID_UPDATES_RECONCILE)
+			launch_cup("reconcile");
+		else if (id == ID_UPDATES_STATUS)
+			launch_cup("status");
+	}
+}
+
+/*
+ * One choice, two consumers: opkg (packages) and cup (update bundles). They
+ * must agree, or a device installs a release bundle on continuous packages.
+ */
+static void menu_feeds(void)
+{
+	FeedChannel chans[FEEDS_MAX_CHANNELS];
+	UiItem items[FEEDS_MAX_CHANNELS];
+	int n, i, key, cur;
+
+	while (1) {
+		n = feeds_list(chans, FEEDS_MAX_CHANNELS);
+		cur = feeds_current();
+		for (i = 0; i < n; i++)
+			item_set(&items[i], ID_FEED_BASE + i, chans[i].name,
+				 i == cur ? "current" : "");
+		ui_set_title("Feeds");
+		ui_set_status(n ? "Sets opkg and cup together" : "No channels found");
+		ui_set_hints("[j/k] Move  [Enter] Use  [q] Back");
+		ui_set_items(items, n);
+
+		key = ui_get_key();
+		if (key == 'q' || key == 27)
+			return;
+		if ((key == '\n' || key == KEY_ENTER || key == '\r') && n > 0) {
+			int idx = ui_get_selected_id() - ID_FEED_BASE;
+			if (idx < 0 || idx >= n)
+				continue;
+			if (feeds_set(&chans[idx]) != 0) {
+				ui_show_message("Could not write feed config", true, 0);
+				continue;
+			}
+			if (ui_confirm("Run 'opkg update' now?")) {
+				char *argv[] = { (char *)"opkg", (char *)"update", NULL };
+				launch_argv(argv);
+			}
+			ui_show_message("Feeds switched", false, 1000);
+		}
+	}
 }
 
 void menu_run(void)
 {
 	UiItem items[8];
-	int key, id;
+	FeedChannel chans[FEEDS_MAX_CHANNELS];
+	int key, id, cur, n;
 
 	while (1) {
+		n = feeds_list(chans, FEEDS_MAX_CHANNELS);
+		cur = feeds_current();
 		item_set(&items[0], ID_HW, "Hardware", "");
 		item_set(&items[1], ID_CONSOLE, "Console", "");
 		item_set(&items[2], ID_SYSTEM, "System", "");
 		item_set(&items[3], ID_WIFI, "WiFi", "uwific");
-		item_set(&items[4], ID_UPDATES, "Updates", "cup");
+		item_set(&items[4], ID_FEEDS, "Feeds",
+			 (cur >= 0 && cur < n) ? chans[cur].name : "");
+		item_set(&items[5], ID_UPDATES, "Updates", "cup");
 
-		ui_set_title("Calculinux Config");
+		ui_set_title("PicoCalc Setup");
 		ui_set_status("PicoCalc system setup");
 		ui_set_hints("[j/k] Move  [Enter] Select  [q] Quit");
 		ui_set_items(items, 5);
 
 		key = ui_get_key();
 		if (key == 'q' || key == 27) {
-			if (ui_confirm("Quit calculinux-config?"))
+			if (ui_confirm("Quit pico-config?"))
 				return;
 			continue;
 		}
@@ -571,7 +670,9 @@ void menu_run(void)
 			menu_system();
 		else if (id == ID_WIFI)
 			launch_tool("uwific");
+		else if (id == ID_FEEDS)
+			menu_feeds();
 		else if (id == ID_UPDATES)
-			launch_tool("cup");
+			menu_updates();
 	}
 }

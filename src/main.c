@@ -17,12 +17,12 @@ int main(void)
 	atexit(cleanup);
 
 	if (geteuid() != 0) {
-		fprintf(stderr, "calculinux-config: must run as root (try sudo)\n");
+		fprintf(stderr, "pico-config: must run as root (try sudo)\n");
 		return EXIT_FAILURE;
 	}
 
 	if (ui_init() < 0) {
-		fprintf(stderr, "calculinux-config: terminal too small (need 20x9)\n");
+		fprintf(stderr, "pico-config: terminal too small (need 20x9)\n");
 		return EXIT_FAILURE;
 	}
 

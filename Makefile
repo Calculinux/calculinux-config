@@ -13,9 +13,10 @@ SRCS    = $(SRCDIR)/main.c \
           $(SRCDIR)/overlays.c \
           $(SRCDIR)/console.c \
           $(SRCDIR)/usb.c \
+          $(SRCDIR)/feeds.c \
           $(SRCDIR)/system.c
 OBJS    = $(SRCS:.c=.o)
-TARGET  = calculinux-config
+TARGET  = pico-config
 PREFIX  = /usr
 SYSTEMD_DIR ?= $(PREFIX)/lib/systemd/system
 
@@ -35,6 +36,9 @@ $(SRCDIR)/%.o: $(SRCDIR)/%.c
 
 install: $(TARGET)
 	install -Dm755 $(TARGET) $(DESTDIR)$(PREFIX)/bin/$(TARGET)
+	# Historical names keep working: the page name in older docs and the
+	# short alias people already have in muscle memory.
+	ln -sf $(TARGET) $(DESTDIR)$(PREFIX)/bin/calculinux-config
 	ln -sf $(TARGET) $(DESTDIR)$(PREFIX)/bin/ccfg
 	install -Dm755 scripts/calculinux-leds $(DESTDIR)$(PREFIX)/sbin/calculinux-leds
 	install -Dm644 config/leds.default $(DESTDIR)/etc/default/leds
@@ -43,6 +47,7 @@ install: $(TARGET)
 
 uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/bin/$(TARGET)
+	rm -f $(DESTDIR)$(PREFIX)/bin/calculinux-config
 	rm -f $(DESTDIR)$(PREFIX)/bin/ccfg
 	rm -f $(DESTDIR)$(PREFIX)/sbin/calculinux-leds
 	rm -f $(DESTDIR)/etc/default/leds

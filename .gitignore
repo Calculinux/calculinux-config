@@ -1,3 +1,4 @@
 *.o
+pico-config
 calculinux-config
 /ccfg
