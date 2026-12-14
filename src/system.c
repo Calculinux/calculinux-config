@@ -118,7 +118,20 @@ int system_get_timezone(char *out, size_t out_len)
 int system_set_timezone(const char *zone)
 {
 	char *argv[] = { "timedatectl", "set-timezone", (char *)zone, NULL };
-	return exec_run(argv);
+	int rc = exec_run(argv);
+
+	/*
+	 * timedatectl updates /etc/localtime only; keep /etc/timezone in
+	 * sync for the tools that still read it.
+	 */
+	if (rc == 0) {
+		FILE *f = fopen("/etc/timezone", "w");
+		if (f != NULL) {
+			fprintf(f, "%s\n", zone);
+			fclose(f);
+		}
+	}
+	return rc;
 }
 
 static int is_skip_tz_name(const char *name)
@@ -139,7 +152,7 @@ static int is_skip_tz_name(const char *name)
 int system_list_tz_regions(char names[][64], int max)
 {
 	DIR *d;
-	struct dirent *e;
+	const struct dirent *e;
 	int n = 0;
 
 	d = opendir("/usr/share/zoneinfo");
@@ -172,7 +185,7 @@ int system_list_tz_regions(char names[][64], int max)
 int system_list_tz_zones(const char *region, char names[][64], int max)
 {
 	DIR *d;
-	struct dirent *e;
+	const struct dirent *e;
 	char path[256];
 	int n = 0;
 
