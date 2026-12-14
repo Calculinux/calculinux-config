@@ -245,4 +245,33 @@ assert_eq "$("$TMP/feeds_harness" current)" "2" "builds is current"
 awk '/\[\[channels\]\]/{n++} n==3 && /^enable/{print $3}' "$CUP" | grep -qx true \
 	|| { echo "FAIL: Builds block not enabled" >&2; exit 1; }
 
+
+# --- timezone file: success and failure are distinguished ---
+TZFILE="$TMP/timezone"
+cat >"$TMP/tz_harness.c" <<'EOF'
+#include "system.h"
+int main(int argc, char **argv)
+{
+	if (argc != 2)
+		return 2;
+	return system_write_timezone(argv[1]) == 0 ? 0 : 1;
+}
+EOF
+cc -std=c11 -Wall -Wextra -Werror -I"$ROOT/src" \
+	-DTIMEZONE_FILE="\"$TZFILE\"" \
+	-o "$TMP/tz_harness" "$TMP/tz_harness.c" "$ROOT/src/system.c" "$ROOT/src/exec.c"
+
+"$TMP/tz_harness" Europe/Berlin
+assert_eq "$(tr -d '\n' <"$TZFILE")" "Europe/Berlin" "timezone file content"
+
+# An unwritable target must fail, not silently report success.
+TZFILE_MISSING="$TMP/nodir/timezone"
+cc -std=c11 -Wall -Wextra -Werror -I"$ROOT/src" \
+	-DTIMEZONE_FILE="\"$TZFILE_MISSING\"" \
+	-o "$TMP/tz_harness_fail" "$TMP/tz_harness.c" "$ROOT/src/system.c" "$ROOT/src/exec.c"
+if "$TMP/tz_harness_fail" Europe/Berlin; then
+	echo "FAIL: write to missing directory reported success" >&2
+	exit 1
+fi
+
 echo "OK: all checks passed"
