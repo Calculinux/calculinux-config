@@ -1,0 +1,13 @@
+[Unit]
+Description=Apply the external SD card clock preference
+Documentation=file:///usr/sbin/calculinux-sdclock
+After=sysinit.target local-fs.target sys-kernel-debug.mount
+Requires=sys-kernel-debug.mount
+ConditionPathExists=/sys/class/mmc_host/mmc1
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/calculinux-sdclock apply
+
+[Install]
+WantedBy=multi-user.target

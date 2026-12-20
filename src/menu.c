@@ -12,6 +12,7 @@
 #include "leds.h"
 #include "menu.h"
 #include "overlays.h"
+#include "sdcard.h"
 #include "system.h"
 #include "ui.h"
 #include "usb.h"
@@ -31,6 +32,9 @@ enum {
 	ID_OVERLAYS,
 	ID_LEDS,
 	ID_USB,
+	ID_SD_CARD = 910,
+	ID_SD_FREQ,
+	ID_SD_APPLY,
 	ID_FONT,
 	ID_BACKEND,
 	ID_HOSTNAME,
@@ -290,6 +294,93 @@ static void menu_usb(void)
 	}
 }
 
+/* ── SD card ───────────────────────────────────────────────────────────── */
+
+typedef struct {
+	const char *label;
+	int hz;
+} SdFreqChoice;
+
+static const SdFreqChoice SD_FREQUENCIES[] = {
+	{ "auto",      0 },
+	{ "25 MHz",    25000000 },
+	{ "12.5 MHz",  12500000 },
+	{ "6.25 MHz",  6250000 },
+};
+
+static void menu_sdcard(void)
+{
+	UiItem items[4], choices[4];
+	char cfg_str[24], live_str[24], msg[64];
+	int key, id, cid, cfg, live;
+	int i, n;
+
+	while (1) {
+		cfg = sdcard_configured_hz();
+		live = sdcard_current_hz();
+		if (cfg < 0)
+			snprintf(cfg_str, sizeof(cfg_str), "invalid");
+		else
+			sdcard_format_hz(cfg, cfg_str, sizeof(cfg_str));
+		if (live > 0)
+			sdcard_format_hz(live, live_str, sizeof(live_str));
+		else
+			snprintf(live_str, sizeof(live_str), "n/a");
+
+		item_set(&items[0], ID_SD_FREQ, "Frequency", cfg_str);
+		item_set(&items[1], ID_SD_APPLY, "Apply now", live_str);
+		ui_set_title("SD card");
+		ui_set_status("PicoCalc slot (mmc1) — /etc/default/sdcard");
+		ui_set_hints("[Enter] Edit  [q] Back");
+		ui_set_items(items, 2);
+
+		key = ui_get_key();
+		if (key == 'q' || key == 27)
+			return;
+		if (!(key == '\n' || key == KEY_ENTER || key == '\r'))
+			continue;
+		id = ui_get_selected_id();
+
+		if (id == ID_SD_FREQ) {
+			n = (int)(sizeof(SD_FREQUENCIES) / sizeof(SD_FREQUENCIES[0]));
+			for (i = 0; i < n; i++)
+				item_set(&choices[i], i + 1, SD_FREQUENCIES[i].label,
+				         SD_FREQUENCIES[i].hz == cfg ? "current" : "");
+			cid = pick_list("SD card clock",
+			                "External PicoCalc slot (mmc1)", choices, n);
+			if (cid < 1 || cid > n)
+				continue;
+			i = cid - 1;
+			if (sdcard_set_configured_hz(SD_FREQUENCIES[i].hz) != 0) {
+				ui_show_message("Could not write /etc/default/sdcard",
+				                true, 0);
+				continue;
+			}
+			if (SD_FREQUENCIES[i].hz == 0) {
+				ui_show_message("Auto: reboot or reinsert restores default",
+				                false, 1000);
+				continue;
+			}
+			if (sdcard_apply_configured() == 0) {
+				snprintf(msg, sizeof(msg), "Set to %s",
+				         SD_FREQUENCIES[i].label);
+				ui_show_message(msg, false, 1000);
+			} else {
+				ui_show_message("Saved; apply failed (card present?)",
+				                true, 0);
+			}
+		} else if (id == ID_SD_APPLY) {
+			if (sdcard_configured_hz() == 0) {
+				ui_show_message("No override set (auto)", false, 1000);
+			} else if (sdcard_apply_configured() == 0) {
+				ui_show_message("SD clock applied", false, 1000);
+			} else {
+				ui_show_message("Apply failed", true, 0);
+			}
+		}
+	}
+}
+
 static void menu_hardware(void)
 {
 	UiItem items[4];
@@ -299,10 +390,11 @@ static void menu_hardware(void)
 		item_set(&items[0], ID_OVERLAYS, "Overlays", "");
 		item_set(&items[1], ID_LEDS, "LEDs", "");
 		item_set(&items[2], ID_USB, "USB", "");
+		item_set(&items[3], ID_SD_CARD, "SD card", "");
 		ui_set_title("Hardware");
 		ui_set_status("");
 		ui_set_hints("[Enter] Select  [q] Back");
-		ui_set_items(items, 3);
+		ui_set_items(items, 4);
 		key = ui_get_key();
 		if (key == 'q' || key == 27)
 			return;
@@ -315,6 +407,8 @@ static void menu_hardware(void)
 			menu_leds();
 		else if (id == ID_USB)
 			menu_usb();
+		else if (id == ID_SD_CARD)
+			menu_sdcard();
 	}
 }
 

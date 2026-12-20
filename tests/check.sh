@@ -152,6 +152,138 @@ assert_eq "$(tr -d '\n' <"$SYS/class/leds/luckfox_lyra:user_led/trigger")" "hear
 assert_eq "$(tr -d '\n' <"$SYS/class/leds/luckfox_lyra:user_led/brightness")" "99" "lyra brightness preserved"
 
 
+# --- SD card clock ---
+SDD="$TMP/sdcard.default"
+SDC="$TMP/mmc1-clock"
+printf 'SD_CLOCK_HZ=auto\n' >"$SDD"
+printf '25000000\n' >"$SDC"
+
+cat >"$TMP/sdcard_harness.c" <<'EOF'
+#define _POSIX_C_SOURCE 200809L
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "sdcard.h"
+
+int main(int argc, char **argv)
+{
+	char buf[32];
+
+	if (argc < 2)
+		return 2;
+	if (strcmp(argv[1], "current") == 0) {
+		printf("%d\n", sdcard_current_hz());
+		return 0;
+	}
+	if (strcmp(argv[1], "configured") == 0) {
+		printf("%d\n", sdcard_configured_hz());
+		return 0;
+	}
+	if (strcmp(argv[1], "set") == 0 && argc > 2)
+		return sdcard_set_configured_hz(atoi(argv[2])) == 0 ? 0 : 1;
+	if (strcmp(argv[1], "apply") == 0)
+		return sdcard_apply_configured() == 0 ? 0 : 1;
+	if (strcmp(argv[1], "format") == 0 && argc > 2) {
+		sdcard_format_hz(atoi(argv[2]), buf, sizeof(buf));
+		printf("%s\n", buf);
+		return 0;
+	}
+	return 2;
+}
+EOF
+cc -std=c11 -Wall -Wextra -Werror -I"$ROOT/src" \
+	-DSDCARD_DEFAULT_PATH="\"$SDD\"" -DSDCARD_CLOCK_PATH="\"$SDC\"" \
+	-o "$TMP/sdcard_harness" "$TMP/sdcard_harness.c" "$ROOT/src/sdcard.c" \
+	"$ROOT/src/conf.c"
+
+assert_eq "$("$TMP/sdcard_harness" current)" "25000000" "current sd clock"
+assert_eq "$("$TMP/sdcard_harness" configured)" "0" "auto by default"
+assert_eq "$("$TMP/sdcard_harness" format 6250000)" "6.25 MHz" "format low"
+assert_eq "$("$TMP/sdcard_harness" format 0)" "auto" "format auto"
+
+"$TMP/sdcard_harness" set 12500000
+assert_eq "$("$TMP/sdcard_harness" configured)" "12500000" "stored sd clock"
+assert_file_contains "$SDD" "SD_CLOCK_HZ=12500000"
+"$TMP/sdcard_harness" apply
+assert_eq "$(tr -d '\n' <"$SDC")" "12500000" "applied sd clock"
+assert_eq "$("$TMP/sdcard_harness" current)" "12500000" "current after apply"
+
+# auto clears the override and leaves the live clock alone
+"$TMP/sdcard_harness" set 0
+assert_eq "$("$TMP/sdcard_harness" configured)" "0" "auto after clear"
+"$TMP/sdcard_harness" apply
+assert_eq "$(tr -d '\n' <"$SDC")" "12500000" "auto leaves clock alone"
+assert_file_contains "$SDD" "SD_CLOCK_HZ=auto"
+
+# Both readers agree on hand-editable config spellings
+assert_both_accept() {
+	printf '%s\n' "$1" >"$SDD"
+	assert_eq "$("$TMP/sdcard_harness" configured)" "$2" \
+		"C accepts '$1' -> $2"
+	printf '11111111\n' >"$SDC"
+	SDCARD_DEFAULT="$SDD" SDCARD_CLOCK="$SDC" \
+		"$ROOT/scripts/calculinux-sdclock" apply >/dev/null
+	assert_eq "$(tr -d '\n' <"$SDC")" "$2" "script accepts '$1' -> $2"
+}
+assert_both_reject() {
+	printf '%s\n' "$1" >"$SDD"
+	assert_eq "$("$TMP/sdcard_harness" configured)" "-1" \
+		"C rejects '$1'"
+	if "$TMP/sdcard_harness" apply; then
+		echo "FAIL: C applied invalid sd clock '$1'" >&2
+		exit 1
+	fi
+	printf '22222222\n' >"$SDC"
+	if SDCARD_DEFAULT="$SDD" SDCARD_CLOCK="$SDC" \
+		"$ROOT/scripts/calculinux-sdclock" apply >/dev/null 2>&1; then
+		echo "FAIL: script accepted invalid sd clock '$1'" >&2
+		exit 1
+	fi
+	assert_eq "$(tr -d '\n' <"$SDC")" "22222222" \
+		"script did not write clock for '$1'"
+}
+
+assert_both_accept 'SD_CLOCK_HZ="25000000"' 25000000
+assert_both_accept "SD_CLOCK_HZ='6250000'" 6250000
+assert_both_accept 'SD_CLOCK_HZ=400000' 400000
+assert_both_accept 'SD_CLOCK_HZ=25000000' 25000000
+
+assert_both_reject 'SD_CLOCK_HZ=loud'
+assert_both_reject 'SD_CLOCK_HZ=25000000 # faster card'
+assert_both_reject 'SD_CLOCK_HZ=25000000#fast'
+assert_both_reject 'SD_CLOCK_HZ="25000000" # note'
+assert_both_reject 'SD_CLOCK_HZ=+12500000'
+assert_both_reject 'SD_CLOCK_HZ=00'
+assert_both_reject 'SD_CLOCK_HZ=399999'
+assert_both_reject 'SD_CLOCK_HZ=25000001'
+assert_both_reject 'SD_CLOCK_HZ=99999999999999999999'
+
+# boot helper (calculinux-sdclock) with fake paths
+printf '25000000\n' >"$SDC"
+printf 'SD_CLOCK_HZ=6250000\n' >"$SDD"
+SDCARD_DEFAULT="$SDD" SDCARD_CLOCK="$SDC" \
+	"$ROOT/scripts/calculinux-sdclock" apply >/dev/null
+assert_eq "$(tr -d '\n' <"$SDC")" "6250000" "sdclock script applied"
+
+printf 'SD_CLOCK_HZ=auto\r\n' >"$SDD"
+printf '25000000\n' >"$SDC"
+SDCARD_DEFAULT="$SDD" SDCARD_CLOCK="$SDC" \
+	"$ROOT/scripts/calculinux-sdclock" apply >/dev/null
+assert_eq "$(tr -d '\n' <"$SDC")" "25000000" "sdclock script auto/CRLF is no-op"
+
+printf 'SD_CLOCK_HZ=6250000\r\n' >"$SDD"
+SDCARD_DEFAULT="$SDD" SDCARD_CLOCK="$SDC" \
+	"$ROOT/scripts/calculinux-sdclock" apply >/dev/null
+assert_eq "$(tr -d '\n' <"$SDC")" "6250000" "sdclock script CRLF value"
+
+printf 'SD_CLOCK_HZ=loud\n' >"$SDD"
+if SDCARD_DEFAULT="$SDD" SDCARD_CLOCK="$SDC" \
+	"$ROOT/scripts/calculinux-sdclock" apply >/dev/null 2>&1; then
+	echo "FAIL: sdclock script accepted invalid frequency" >&2
+	exit 1
+fi
+
+
 # --- feeds: opkg + cup switched together ---
 OPKG="$TMP/base-feeds.conf"
 CUP="$TMP/calculinux-update.toml"

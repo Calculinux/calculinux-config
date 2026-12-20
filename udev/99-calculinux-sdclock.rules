@@ -1,0 +1,4 @@
+# Re-apply the configured external SD card clock (mmc1) after card probe,
+# since card initialisation programs its own speed.
+SUBSYSTEM=="block", ACTION=="add", KERNEL=="mmcblk1", \
+    TAG+="systemd", ENV{SYSTEMD_WANTS}+="calculinux-sdclock.service"

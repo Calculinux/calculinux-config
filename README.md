@@ -14,6 +14,7 @@ sudo pico-config
 | Hardware / Overlays | Toggle `/etc/device-tree-overlays.conf` (reboot to apply) |
 | Hardware / LEDs | Lyra LED, keyboard backlight, LCD brightness via `/etc/default/leds` |
 | Hardware / USB | Edit `/etc/default/usb-gadget-network` and restart the service |
+| Hardware / SD card | Set the external SPI SD slot (`mmc1`) clock via `/etc/default/sdcard` |
 | Console | Font (`default`/`miniwi`/`unifont`) and backend (`cruft`/`kernel`) |
 | System | Hostname, passwords, timezone, known services |
 | WiFi | Launches `uwific` |
