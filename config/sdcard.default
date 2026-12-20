@@ -1,0 +1,11 @@
+# External SD card clock preference for the PicoCalc SPI slot (mmc1).
+# Written by pico-config (Hardware -> SD card).
+#
+# "auto" (the default) leaves the kernel's negotiated default alone.
+# Empty is treated the same as auto.
+# Otherwise this is the card clock in Hz; pico-config applies it immediately
+# and calculinux-sdclock applies it at boot and after card insertion.
+#
+# Plain values, 400000 to 25000000 Hz (the SPI-mode limit): 25000000,
+# 12500000, 6250000.
+SD_CLOCK_HZ=auto

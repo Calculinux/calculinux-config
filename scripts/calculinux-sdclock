@@ -1,0 +1,79 @@
+#!/bin/sh
+# Apply the external PicoCalc SD card (mmc1) clock preference from
+# /etc/default/sdcard. Usage: calculinux-sdclock apply
+#
+# Test hooks: SDCARD_DEFAULT=/path/to/sdcard.default overrides
+#             /etc/default/sdcard; SDCARD_CLOCK=/path/to/clock overrides
+#             /sys/kernel/debug/mmc1/clock.
+
+set -eu
+
+DEFAULTS="${SDCARD_DEFAULT:-/etc/default/sdcard}"
+CLOCK="${SDCARD_CLOCK:-/sys/kernel/debug/mmc1/clock}"
+SD_CLOCK_HZ=
+
+trim() {
+	_t=$1
+	_t="${_t#"${_t%%[![:space:]]*}"}"
+	_t="${_t%"${_t##*[![:space:]]}"}"
+	printf '%s' "$_t"
+}
+
+if [ -f "$DEFAULTS" ]; then
+	while IFS= read -r line || [ -n "$line" ]; do
+		line=$(trim "$line")
+		case "$line" in
+			''|'#'*) continue ;;
+			*=*) ;;
+			*) continue ;;
+		esac
+		key=$(trim "${line%%=*}")
+		[ "$key" = "SD_CLOCK_HZ" ] || continue
+		val=$(trim "${line#*=}")
+		if [ "${#val}" -ge 2 ]; then
+			case "$val" in
+				\"*\")
+					val=${val#\"}
+					val=${val%\"}
+					;;
+				\'*\')
+					val=${val#\'}
+					val=${val%\'}
+					;;
+			esac
+		fi
+		SD_CLOCK_HZ=$val
+		break
+	done <"$DEFAULTS"
+fi
+
+usage() {
+	echo "Usage: $0 apply" >&2
+	exit 1
+}
+
+[ "${1:-}" = "apply" ] || usage
+
+case "${SD_CLOCK_HZ:-}" in
+	""|auto|default|0)
+		echo "calculinux-sdclock: no frequency override"
+		exit 0
+		;;
+	*[!0-9]*|0*|?????????*)
+		echo "calculinux-sdclock: invalid SD_CLOCK_HZ='$SD_CLOCK_HZ'" >&2
+		exit 1
+		;;
+esac
+
+if [ "$SD_CLOCK_HZ" -lt 400000 ] || [ "$SD_CLOCK_HZ" -gt 25000000 ]; then
+	echo "calculinux-sdclock: SD_CLOCK_HZ out of range: '$SD_CLOCK_HZ'" >&2
+	exit 1
+fi
+
+if [ ! -w "$CLOCK" ]; then
+	echo "calculinux-sdclock: $CLOCK is not writable" >&2
+	exit 1
+fi
+
+printf '%s\n' "$SD_CLOCK_HZ" >"$CLOCK"
+echo "calculinux-sdclock: set mmc1 clock to $SD_CLOCK_HZ Hz"
